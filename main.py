@@ -42,6 +42,7 @@ from shop_cards import (
     shop_command,
     inventory_command,
 )
+from hunter_life import setup_hunter_life
 
 
 logging.basicConfig(
@@ -107,6 +108,9 @@ def main_menu_keyboard():
                 "📜 My Skills",
                 callback_data="menu_skills"
             ),
+        ],
+        [
+            InlineKeyboardButton("🌍 Hunter Life", callback_data="menu_life"),
         ],
         [
             InlineKeyboardButton(
@@ -521,7 +525,14 @@ async def help_command(
         "🔹 /shadowinfo - اطلاعات سایه‌ها\n\n"
         "👑 WORLD BOSS\n"
         "🔹 /worldboss - وضعیت باس جهانی\n"
-        "🔹 /wbattack - حمله به باس\n"
+        "🔹 /wbattack - حمله به باس\n\n"
+        "🌍 HUNTER LIFE\n"
+        "🔹 /hunt - شکار هیولا (هر ۵ دقیقه)\n"
+        "🔹 /explore - اکتشاف (هر ۱۰ دقیقه)\n"
+        "🔹 /event - رویداد تصادفی (هر ۱۵ دقیقه)\n"
+        "🔹 /craft - ساخت آیتم\n"
+        "🔹 /achievements - دستاوردها\n"
+        "🔹 /market - بازار بازیکنان\n"
     )
 
     await update.message.reply_text(text)
@@ -575,6 +586,7 @@ def setup_application(application: Application):
 
     # Shop, Inventory and image cards
     setup_shop_cards(application)
+    setup_hunter_life(application)
 
     # Main commands
     application.add_handler(

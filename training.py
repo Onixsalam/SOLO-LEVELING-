@@ -69,7 +69,7 @@ def training_keyboard():
         [
             InlineKeyboardButton(
                 "🔙 Main Menu",
-                callback_data="home"
+                callback_data="menu_home"
             )
         ]
     ])

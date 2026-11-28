@@ -63,7 +63,7 @@ def stats_keyboard():
         [
             InlineKeyboardButton(
                 "🔙 منوی اصلی",
-                callback_data="home"
+                callback_data="menu_home"
             )
         ]
     ]

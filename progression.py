@@ -609,15 +609,16 @@ def unlock_available_skills(user_id):
     if not player:
         return []
 
+    # Everyone starts with basic combat skills, even before Awakening.
+    starter_skills = [
+        {"level": 1, "name": "Basic Strike", "type": "attack", "damage": 12, "mp": 0, "cooldown": 2},
+        {"level": 1, "name": "Guard", "type": "defense", "damage": 0, "mp": 0, "cooldown": 3},
+    ]
+    skills = list(starter_skills)
+
     player_class = get_player_class(user_id)
-
-    if not player_class:
-        return []
-
-    skills = CLASS_SKILLS.get(
-        player_class,
-        []
-    )
+    if player_class:
+        skills.extend(CLASS_SKILLS.get(player_class, []))
 
     level = int(player["level"] or 1)
 

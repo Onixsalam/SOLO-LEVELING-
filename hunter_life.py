@@ -5,9 +5,10 @@ import random
 import time
 import sqlite3
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import CommandHandler, CallbackQueryHandler, ContextTypes
+from telegram.ext import CommandHandler, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 import database as db
 from system_cards import render_system_card
+from progression import add_xp, get_player_skills
 
 MONSTERS = [
     ("Goblin Scout", "E", 18, 12, 18),
@@ -37,6 +38,8 @@ def init_hunter_life_db():
         CREATE TABLE IF NOT EXISTS life_achievements(user_id INTEGER, code TEXT, unlocked_at INTEGER DEFAULT (strftime('%s','now')), PRIMARY KEY(user_id,code));
         CREATE TABLE IF NOT EXISTS market_listings(id INTEGER PRIMARY KEY AUTOINCREMENT, seller_id INTEGER NOT NULL, item_name TEXT NOT NULL, quantity INTEGER NOT NULL, price INTEGER NOT NULL, created_at INTEGER DEFAULT (strftime('%s','now')));
         CREATE TABLE IF NOT EXISTS life_stats(user_id INTEGER PRIMARY KEY, hunts INTEGER DEFAULT 0, explorations INTEGER DEFAULT 0, crafts INTEGER DEFAULT 0, events INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS life_encounters(user_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, monster_name TEXT NOT NULL, rank TEXT NOT NULL, level INTEGER NOT NULL, hp INTEGER NOT NULL, max_hp INTEGER NOT NULL, attack INTEGER NOT NULL, xp_reward INTEGER NOT NULL, gold_reward INTEGER NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS life_event_choices(user_id INTEGER PRIMARY KEY, title TEXT NOT NULL, safe_gold INTEGER NOT NULL, risk_gold INTEGER NOT NULL, risk_xp INTEGER NOT NULL, created_at INTEGER NOT NULL);
         """)
 
 
@@ -77,36 +80,76 @@ def _add_item(con, uid, name, item_type, quantity):
 async def hunt(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _private(update):
         await update.effective_message.reply_text("این بخش فقط در گفتگوی خصوصی قابل استفاده است."); return
-    uid = update.effective_user.id
-    if not _player(uid):
+    uid=update.effective_user.id
+    player=_player(uid)
+    if not player:
         await update.effective_message.reply_text("ابتدا /start را بزن."); return
     with db.connect() as con:
-        player = con.execute("SELECT hp,max_hp,level FROM players WHERE user_id=?", (uid,)).fetchone()
-        if not player or player[0] <= 0:
-            await update.effective_message.reply_text("❤️ ابتدا سلامتی‌ات را بازیابی کن."); return
-        wait = _cooldown(con, uid, "hunt", 300)
+        active=con.execute("SELECT * FROM life_encounters WHERE user_id=?",(uid,)).fetchone()
+        if active:
+            await update.effective_message.reply_text(f"نبرد فعالی با {active['monster_name']} داری. به پیام نبرد Reply بزن و attack یا نام مهارتت را بفرست."); return
+        hp=con.execute("SELECT hp,level,power FROM players WHERE user_id=?",(uid,)).fetchone()
+        if not hp or hp['hp']<=0:
+            await update.effective_message.reply_text("سلامتی‌ات کافی نیست؛ اول HP را بازیابی کن."); return
+        wait=_cooldown(con,uid,"hunt",300)
         if wait:
-            await update.effective_message.reply_text(f"⏳ برای شکار بعدی {wait//60} دقیقه و {wait%60} ثانیه صبر کن."); return
-        monster, rank, xp, gold, damage = random.choice(MONSTERS)
-        loss = min(max(0, player[0]-1), random.randint(max(1, damage//2), damage))
-        con.execute("UPDATE players SET hp=hp-?, xp=xp+?, gold=gold+?, kills=kills+1 WHERE user_id=?", (loss,xp,gold,uid))
-        _add_item(con, uid, "Monster Core", "material", 1)
-        con.execute("INSERT OR IGNORE INTO life_stats(user_id) VALUES(?)", (uid,))
-        con.execute("UPDATE life_stats SET hunts=hunts+1 WHERE user_id=?", (uid,))
-        unlocked, title = _achievement(con, uid, "first_hunt", "اولین شکار")
-    msg = f"⚔️ شکار موفق!\nهیولا: {monster} ({rank})\n💥 آسیب دریافتی: {loss}\n⭐ تجربه: +{xp}\n🪙 سکه: +{gold}\n🧩 هسته هیولا: +1"
-    if unlocked: msg += f"\n🏅 دستاورد جدید: {title}"
-    if update.callback_query:
-        await update.effective_message.reply_photo(
-            photo=render_system_card("شکار هیولا", "MONSTER HUNT • نتیجه عملیات", msg.splitlines()),
-            caption="⚔️ گزارش شکار ثبت شد.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ زندگی شکارچی", callback_data="menu_life")], [InlineKeyboardButton("🏠 منوی اصلی", callback_data="menu_home")]])
-        )
+            await update.effective_message.reply_text(f"برای شکار بعدی {wait//60} دقیقه و {wait%60} ثانیه صبر کن."); return
+        level=max(1,int(hp['level'] or 1)); power=max(1,int(hp['power'] or 1))
+        monster,_,_,_,_=random.choice(MONSTERS)
+        ml=max(1,level+random.randint(-1,2)); rank='E' if ml<6 else 'D' if ml<11 else 'C' if ml<21 else 'B' if ml<36 else 'A' if ml<56 else 'S'
+        maxhp=75+ml*19+power//3; attack=4+ml*2+power//30
+        xp=12+ml*5; gold=8+ml*3
+    msg=await update.effective_message.reply_text(
+        f"⚔️ MONSTER ENCOUNTER\n\n{monster} [{rank}]\nLevel: {ml}\nHP: {maxhp}/{maxhp}\n\n"
+        "برای حمله، به همین پیام Reply کن و بنویس attack یا نام یکی از مهارت‌هایت. برای دفاع بنویس guard."
+    )
+    with db.connect() as con:
+        con.execute("INSERT OR REPLACE INTO life_encounters(user_id,message_id,monster_name,rank,level,hp,max_hp,attack,xp_reward,gold_reward,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(uid,msg.message_id,monster,rank,ml,maxhp,maxhp,attack,xp,gold,int(time.time())))
+
+
+async def hunt_reply_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    m=update.effective_message
+    if not m or not m.reply_to_message or not _private(update): return
+    uid=update.effective_user.id
+    with db.connect() as con:
+        enc=con.execute("SELECT * FROM life_encounters WHERE user_id=? AND message_id=?",(uid,m.reply_to_message.message_id)).fetchone()
+        if not enc: return
+        player=con.execute("SELECT hp,max_hp,mp FROM players WHERE user_id=?",(uid,)).fetchone()
+        if not player: return
+        move=(m.text or '').strip().lower()
+        if move in ('guard','دفاع','block'):
+            damage=max(1,int(enc['attack']*0.25)); player_damage=max(1,int(enc['attack']*0.35))
+        else:
+            skills=con.execute("SELECT skill_name,damage,skill_type FROM player_skills WHERE user_id=?",(uid,)).fetchall()
+            skill=next((x for x in skills if x['skill_name'].lower()==move),None)
+            if move not in ('attack','basic strike','حمله') and not skill:
+                await m.reply_text('مهارت معتبر نیست. attack، guard یا نام دقیق مهارتت را بفرست.'); return
+            damage=max(8,int(skill['damage'] if skill else 10)+int(enc['level']*0.7))
+            player_damage=int(enc['attack']*random.uniform(.65,1.0))
+        left=max(0,int(enc['hp'])-damage)
+        newhp=max(0,int(player['hp'])-player_damage)
+        con.execute("UPDATE players SET hp=? WHERE user_id=?",(newhp,uid))
+        if left<=0:
+            con.execute("DELETE FROM life_encounters WHERE user_id=?",(uid,))
+            con.execute("INSERT OR IGNORE INTO life_stats(user_id) VALUES(?)",(uid,))
+            con.execute("UPDATE life_stats SET hunts=hunts+1 WHERE user_id=?",(uid,))
+            _add_item(con,uid,'Monster Core','material',1)
+            known=con.execute("SELECT id FROM monsters WHERE user_id=? AND monster_name=? LIMIT 1",(uid,enc['monster_name'])).fetchone()
+            if known:
+                con.execute("UPDATE monsters SET quantity=quantity+1 WHERE id=?",(known['id'],))
+            else:
+                con.execute("INSERT INTO monsters(user_id,monster_name,quantity) VALUES(?,?,1)",(uid,enc['monster_name']))
+            con.execute("UPDATE players SET gold=gold+?,kills=kills+1 WHERE user_id=?",(enc['gold_reward'],uid))
+        else:
+            con.execute("UPDATE life_encounters SET hp=? WHERE user_id=?",(left,uid))
+    if left<=0:
+        add_xp(uid,int(enc['xp_reward']))
+        await m.reply_text(f"🏆 پیروزی! {enc['monster_name']} شکست خورد.\nآسیب واردشده: {damage}\nXP: +{enc['xp_reward']} | Gold: +{enc['gold_reward']}\nMonster Core: +1")
     else:
-        await update.effective_message.reply_photo(
-            photo=render_system_card("شکار هیولا", "MONSTER HUNT • نتیجه عملیات", msg.splitlines()),
-            caption="⚔️ گزارش شکار ثبت شد."
-        )
+        suffix = "\nشکست خوردی؛ شکار پایان یافت." if newhp<=0 else "\nبرای حرکت بعدی دوباره به پیام نبرد Reply کن."
+        await m.reply_text(f"⚔️ نوبت بعد\nآسیب تو: {damage}\nHP هیولا: {left}/{enc['max_hp']}\nآسیب دریافتی: {player_damage}\nHP تو: {newhp}/{player['max_hp']}" + suffix)
+        if newhp<=0:
+            with db.connect() as con: con.execute("DELETE FROM life_encounters WHERE user_id=?",(uid,))
 
 
 async def explore(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -139,13 +182,30 @@ async def random_event(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _player(uid): await update.effective_message.reply_text("ابتدا /start را بزن."); return
     with db.connect() as con:
         wait=_cooldown(con,uid,"event",900)
-        if wait: await update.effective_message.reply_text(f"⏳ رویداد بعدی {wait//60} دقیقه دیگر فعال می‌شود."); return
-        title,desc,gold,crystals=random.choice(EVENTS)
-        xp=15 if title=="شکارچی زخمی" else 0
-        con.execute("UPDATE players SET gold=gold+?,crystals=crystals+?,xp=xp+? WHERE user_id=?",(gold,crystals,xp,uid))
+        if wait: await update.effective_message.reply_text(f"رویداد بعدی {wait//60} دقیقه دیگر فعال می‌شود."); return
+        title=random.choice(["صندوق مهروموم‌شده","شکارچی گرفتار","کاروان مرموز","شکاف ناپایدار"])
+        con.execute("INSERT OR REPLACE INTO life_event_choices(user_id,title,safe_gold,risk_gold,risk_xp,created_at) VALUES(?,?,?,?,?,?)",(uid,title,12,35,30,int(time.time())))
+    await update.effective_message.reply_text(f"🎲 رویداد ویژه: {title}\nدو راه داری: مسیر امن با پاداش کم، یا مسیر خطرناک با شانس پاداش بیشتر. انتخاب کن.",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("مسیر امن",callback_data="life_event_safe"),InlineKeyboardButton("مسیر خطرناک",callback_data="life_event_risk")]]))
+
+
+async def event_choice_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q=update.callback_query; uid=q.from_user.id
+    if not q.message or q.message.chat.type!='private' or q.message.chat.id!=uid:
+        await q.answer("این رویداد متعلق به شما نیست.",show_alert=True); return
+    with db.connect() as con:
+        ev=con.execute("SELECT * FROM life_event_choices WHERE user_id=?",(uid,)).fetchone()
+        if not ev:
+            await q.answer("این رویداد منقضی شده است.",show_alert=True); return
+        risk=q.data.endswith('_risk'); success=(not risk) or random.random()<0.55
+        gold=int(ev['risk_gold'] if success and risk else ev['safe_gold'] if not risk else 0)
+        xp=int(ev['risk_xp'] if success and risk else 8 if not risk else 0)
+        con.execute("UPDATE players SET gold=gold+? WHERE user_id=?",(gold,uid))
         con.execute("INSERT OR IGNORE INTO life_stats(user_id) VALUES(?)",(uid,))
         con.execute("UPDATE life_stats SET events=events+1 WHERE user_id=?",(uid,))
-    await update.effective_message.reply_text(f"🎲 رویداد: {title}\n{desc}")
+        con.execute("DELETE FROM life_event_choices WHERE user_id=?",(uid,))
+    if xp: add_xp(uid,xp)
+    await q.answer("نتیجه رویداد ثبت شد.")
+    await q.edit_message_text(f"رویداد: {ev['title']}\nنتیجه: {'موفقیت‌آمیز' if success else 'ناموفق'}\nGold: +{gold}\nXP: +{xp}")
 
 
 def craft_panel_text(language="fa"):
@@ -359,3 +419,5 @@ def setup_hunter_life(application):
     application.add_handler(CallbackQueryHandler(life_menu,pattern=r"^menu_life$"))
     application.add_handler(CallbackQueryHandler(craft_callback, pattern=r"^life_craft_(?:lang|make:(?:health_potion|mana_potion|shadow_crystal))$"))
     application.add_handler(CallbackQueryHandler(life_callback,pattern=r"^life_(hunt|explore|event|craft|achievements|market|lang_toggle)$"))
+    application.add_handler(CallbackQueryHandler(event_choice_callback, pattern=r"^life_event_(safe|risk)$"))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, hunt_reply_handler), group=1)

@@ -192,24 +192,33 @@ async def awakening_callback(update, context):
         if current:
             await query.answer()
 
-            await query.edit_message_text(
-                "✨ AWAKENING CARD\n\n"
+            text = (
+                "AWAKENING CARD\n\n"
                 f"Class: {current['class_name']}\n"
                 f"Power: {current['power_name']}\n"
                 f"Rank: {current['awakening_rank']}\n"
                 f"Level: {current['awakening_level']}\n\n"
                 "قدرت بیداری تو قبلاً ثبت شده است."
             )
+            if query.message.photo:
+                await query.message.delete()
+                await query.message.chat.send_message(text)
+            else:
+                await query.edit_message_text(text)
             return
 
         await query.answer()
 
-        await query.edit_message_text(
-            "✨ AWAKENING TEST\n\n"
+        text = (
+            "AWAKENING TEST\n\n"
             "سیستم آماده بیدار کردن قدرت توست.\n"
-            "کلاس موردنظر خودت را انتخاب کن:",
-            reply_markup=awakening_menu()
+            "کلاس موردنظر خودت را انتخاب کن:"
         )
+        if query.message.photo:
+            await query.message.delete()
+            await query.message.chat.send_message(text, reply_markup=awakening_menu())
+        else:
+            await query.edit_message_text(text, reply_markup=awakening_menu())
         return
 
     if not action.startswith("awake_"):
@@ -306,21 +315,23 @@ async def awakening_callback(update, context):
 
     await query.answer("بیداری با موفقیت انجام شد!")
 
-    await query.edit_message_text(
-        "🌑 AWAKENING COMPLETE\n\n"
-        f"👤 Hunter: {player['name']}\n"
-        f"⚔️ Class: {selected['name']}\n"
-        f"✨ Unique Power: {power_name}\n"
-        "🏅 Rank: E\n\n"
-        "📊 INITIAL STATS\n"
-        f"STR: {strength}\n"
-        f"AGI: {agility}\n"
-        f"VIT: {vitality}\n"
-        f"INT: {intelligence}\n"
-        f"SEN: {sense}\n\n"
-        f"🔥 Power: {power}\n\n"
+    result_text = (
+        "AWAKENING COMPLETE\n\n"
+        f"Hunter: {player['name']}\n"
+        f"Class: {selected['name']}\n"
+        f"Unique Power: {power_name}\n"
+        "Rank: E\n\n"
+        "INITIAL STATS\n"
+        f"STR: {strength}\nAGI: {agility}\nVIT: {vitality}\n"
+        f"INT: {intelligence}\nSEN: {sense}\n\n"
+        f"Power: {power}\n\n"
         "قدرت تو در سیستم ثبت شد."
     )
+    if query.message.photo:
+        await query.message.delete()
+        await query.message.chat.send_message(result_text)
+    else:
+        await query.edit_message_text(result_text)
 
 
 def setup_awakening(application):

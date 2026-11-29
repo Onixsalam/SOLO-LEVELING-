@@ -26,7 +26,7 @@ from progression import (
 from combat import init_combat_db
 
 from awakening import setup_awakening
-from stats_ui import setup_stats
+from stats_ui import setup_stats, show_hunter_panel
 from protection_ui import setup_protection_ui
 from daily_quests import setup_daily_quests
 from training import setup_training
@@ -62,64 +62,64 @@ def main_menu_keyboard():
     keyboard = [
         [
             InlineKeyboardButton(
-                "👤 Profile",
+                "Profile",
                 callback_data="menu_profile"
             ),
             InlineKeyboardButton(
-                "📊 Status",
+                "Status",
                 callback_data="menu_status"
             ),
         ],
         [
             InlineKeyboardButton(
-                "⚔️ Battle",
+                "Battle",
                 callback_data="menu_battle"
             ),
             InlineKeyboardButton(
-                "🏰 Dungeon",
+                "Dungeon",
                 callback_data="menu_dungeon"
             ),
         ],
         [
             InlineKeyboardButton(
-                "🌑 Shadows",
+                "Shadows",
                 callback_data="menu_shadows"
             ),
             InlineKeyboardButton(
-                "🎒 Inventory",
+                "Inventory",
                 callback_data="menu_inventory"
             ),
         ],
         [
             InlineKeyboardButton(
-                "🛒 Shop",
+                "Shop",
                 callback_data="menu_shop"
             ),
             InlineKeyboardButton(
-                "✨ Awakening",
+                "Awakening",
                 callback_data="menu_awakening"
             ),
         ],
         [
             InlineKeyboardButton(
-                "📈 Upgrade Stats",
+                "Upgrade Stats",
                 callback_data="menu_upgrade"
             ),
             InlineKeyboardButton(
-                "📜 My Skills",
+                "My Skills",
                 callback_data="menu_skills"
             ),
         ],
         [
-            InlineKeyboardButton("🌍 Hunter Life", callback_data="menu_life"),
+            InlineKeyboardButton("Hunter Life", callback_data="menu_life"),
         ],
         [
             InlineKeyboardButton(
-                "🎯 Daily Quests",
+                "Daily Quests",
                 callback_data="menu_daily"
             ),
             InlineKeyboardButton(
-                "🛡 Rank Protection",
+                "Rank Protection",
                 callback_data="menu_protection"
             ),
         ],
@@ -204,7 +204,7 @@ async def start_command(
         )
 
     await update.message.reply_text(
-        "⚔️ MAIN MENU",
+        "MAIN MENU",
         reply_markup=main_menu_keyboard()
     )
 
@@ -416,22 +416,18 @@ async def menu_callback(
         if query.message.photo:
             await query.message.delete()
             await query.message.chat.send_message(
-                "⚔️ MAIN MENU",
+                "MAIN MENU",
                 reply_markup=main_menu_keyboard()
             )
         else:
             await query.edit_message_text(
-                "⚔️ MAIN MENU",
+                "MAIN MENU",
                 reply_markup=main_menu_keyboard()
             )
         return
 
-    if action == "menu_profile":
-        await show_profile(update, context)
-        return
-
-    if action == "menu_status":
-        await show_status(update, context)
+    if action in ("menu_profile", "menu_status", "menu_upgrade"):
+        await show_hunter_panel(query.message, query.from_user.id)
         return
 
     if action == "menu_skills":
@@ -462,9 +458,6 @@ async def menu_callback(
         await send_holo_panel(query.message, context, "awakening", query.from_user.id)
         return
 
-    if action == "menu_upgrade":
-        await send_holo_panel(query.message, context, "upgrade", query.from_user.id)
-        return
 
     if action == "menu_daily":
         await send_holo_panel(query.message, context, "daily", query.from_user.id)

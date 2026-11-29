@@ -30,39 +30,39 @@ def stats_keyboard():
     keyboard = [
         [
             InlineKeyboardButton(
-                "💪 STR +1",
+                "STR +1",
                 callback_data="stat_up_STR"
             ),
             InlineKeyboardButton(
-                "⚡ AGI +1",
+                "AGI +1",
                 callback_data="stat_up_AGI"
             )
         ],
         [
             InlineKeyboardButton(
-                "🛡 VIT +1",
+                "VIT +1",
                 callback_data="stat_up_VIT"
             ),
             InlineKeyboardButton(
-                "🧠 INT +1",
+                "INT +1",
                 callback_data="stat_up_INT"
             )
         ],
         [
             InlineKeyboardButton(
-                "👁 SEN +1",
+                "SEN +1",
                 callback_data="stat_up_SEN"
             )
         ],
         [
             InlineKeyboardButton(
-                "🔄 بروزرسانی",
+                "بروزرسانی",
                 callback_data="stats_menu"
             )
         ],
         [
             InlineKeyboardButton(
-                "🔙 منوی اصلی",
+                "منوی اصلی",
                 callback_data="menu_home"
             )
         ]
@@ -122,10 +122,11 @@ async def stats_callback(
     if action == "stats_menu":
         await query.answer()
 
-        await query.edit_message_text(
-            get_stats_text(user_id),
-            reply_markup=stats_keyboard()
-        )
+        if query.message.photo:
+            await query.message.delete()
+            await show_hunter_panel(query.message, user_id)
+        else:
+            await query.edit_message_text(get_stats_text(user_id), reply_markup=stats_keyboard())
         return
 
     if action.startswith("stat_up_"):
@@ -163,12 +164,11 @@ async def stats_callback(
         )
 
         if success:
-            await query.edit_message_text(
-                "✅ STAT UPGRADED!\n\n"
-                f"{message}\n\n"
-                f"{get_stats_text(user_id)}",
-                reply_markup=stats_keyboard()
-            )
+            if query.message.photo:
+                await query.message.delete()
+                await show_hunter_panel(query.message, user_id)
+            else:
+                await query.edit_message_text("✅ STAT UPGRADED!\n\n" + message + "\n\n" + get_stats_text(user_id), reply_markup=stats_keyboard())
 
 
 def setup_stats(application):
@@ -178,3 +178,21 @@ def setup_stats(application):
             pattern=r"^(stats_menu|stat_up_.*)$"
         )
     )
+# Unified anime-style Hunter panel: profile + status + stat upgrades.
+from system_cards import render_system_card
+
+async def show_hunter_panel(target, user_id):
+    player = db.get_player(user_id)
+    if not player:
+        await target.reply_text('ابتدا /start را اجرا کن.'); return
+    lines = [
+        f"Hunter: {player['name']}  |  Rank: {player['rank']}",
+        f"Level: {player['level']}  |  Power: {player['power']}",
+        f"HP: {player['hp']}/{player['max_hp']}  |  MP: {player['mp']}/{player['max_mp']}",
+        f"STR {player['STR']}   AGI {player['AGI']}   VIT {player['VIT']}",
+        f"INT {player['INT']}   SEN {player['SEN']}",
+        f"Free Stat Points: {player['stat_points']}",
+        f"Gold: {player['gold']}  |  Crystals: {player['crystals']}",
+    ]
+    keyboard = stats_keyboard()
+    await target.reply_photo(photo=render_system_card('Hunter Status', 'PROFILE • STATUS • ATTRIBUTE ALLOCATION', lines), caption='HUNTER SYSTEM', reply_markup=keyboard)

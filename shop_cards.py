@@ -274,6 +274,11 @@ async def shop_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not player:
         await update.effective_message.reply_text("ابتدا /start را اجرا کن.")
         return
+    if int(player["level"] or 1) < 5:
+        await update.effective_message.reply_text(
+            f"🔒 فروشگاه از Level 5 باز می‌شود. سطح فعلی تو: {player['level']}"
+        )
+        return
     lines = [f"🪙 Gold: {player['gold']}", "", "برای خرید، یک آیتم را انتخاب کن:"]
     for item in SHOP_ITEMS.values():
         lines.append(f"{item['emoji']} {item['name']} — {item['price']} Gold")
@@ -295,6 +300,10 @@ async def shop_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     if not q.message or q.message.chat.type != "private" or q.from_user.id != q.message.chat.id:
         await q.answer("این فروشگاه متعلق به شخص دیگری است.", show_alert=True)
+        return
+    player = db.get_player(q.from_user.id)
+    if not player or int(player["level"] or 1) < 5:
+        await q.answer("فروشگاه از Level 5 باز می‌شود.", show_alert=True)
         return
     item_key = q.data.split(":", 1)[1]
     ok, reason, remaining = purchase_item(q.from_user.id, item_key)

@@ -14,6 +14,7 @@ from telegram.ext import (
 
 import config
 import database as db
+from system_cards import render_system_card
 
 from progression import (
     init_progression_db,
@@ -212,89 +213,38 @@ async def start_command(
 # PROFILE
 # =========================================================
 
-async def show_profile(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     player = db.get_player(user_id)
-
     if not player:
-        await update.effective_message.reply_text(
-            "❌ ابتدا /start را اجرا کن."
-        )
+        await update.effective_message.reply_text("❌ ابتدا /start را اجرا کن.")
         return
-
-    level = player["level"]
-    power = player["power"]
-    gold = player["gold"]
-    crystals = player["crystals"]
-
-    text = (
-        "👤 PLAYER PROFILE\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        f"🆔 ID: {user_id}\n"
-        f"👤 Name: {update.effective_user.first_name}\n"
-        f"⭐ Level: {level}\n"
-        f"⚡ Power: {power}\n\n"
-        f"🪙 Gold: {gold}\n"
-        f"💎 Crystals: {crystals}\n"
+    lang = context.user_data.setdefault("panel_languages", {}).get("profile", "fa")
+    lines = ([f"Hunter ID: {user_id}", f"Name: {player['name'] or update.effective_user.first_name}", f"Level: {player['level']} | Rank: {player['rank']}", f"Power: {player['power']}", f"Gold: {player['gold']} | Crystals: {player['crystals']}"] if lang == "en" else [f"شناسه شکارچی: {user_id}", f"نام: {player['name'] or update.effective_user.first_name}", f"سطح: {player['level']}  |  رتبه: {player['rank']}", f"قدرت: {player['power']}", f"طلا: {player['gold']}  |  کریستال: {player['crystals']}"])
+    await update.effective_message.reply_photo(
+        photo=render_system_card("Hunter Profile" if lang == "en" else "پرونده شکارچی", "PLAYER PROFILE", lines),
+        caption="👤 Hunter Profile" if lang == "en" else "👤 کارت پروفایل شکارچی",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🇮🇷 فارسی / 🇬🇧 English", callback_data="panel_lang_profile_fa")], [InlineKeyboardButton("⬅️ Main Menu", callback_data="menu_home")]])
     )
-
-    if update.callback_query:
-        await update.callback_query.edit_message_text(
-            text,
-            reply_markup=back_keyboard()
-        )
-    else:
-        await update.effective_message.reply_text(
-            text,
-            reply_markup=back_keyboard()
-        )
 
 
 # =========================================================
 # STATUS
 # =========================================================
 
-async def show_status(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def show_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     player = db.get_player(user_id)
-
     if not player:
-        await update.effective_message.reply_text(
-            "❌ ابتدا /start را اجرا کن."
-        )
+        await update.effective_message.reply_text("❌ ابتدا /start را اجرا کن.")
         return
-
-    text = (
-        "📊 PLAYER STATUS\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        f"⭐ Level: {player['level']}\n"
-        f"⚡ Power: {player['power']}\n\n"
-        f"❤️ HP: {player['hp']}/{player['max_hp']}\n"
-        f"🔵 MP: {player['mp']}/{player['max_mp']}\n\n"
-        f"💪 STR: {player['STR']}\n"
-        f"⚡ AGI: {player['AGI']}\n"
-        f"🛡 VIT: {player['VIT']}\n"
-        f"🧠 INT: {player['INT']}\n"
-        f"👁 SEN: {player['SEN']}\n\n"
-        f"📈 Stat Points: {player['stat_points']}\n"
+    lang = context.user_data.setdefault("panel_languages", {}).get("status", "fa")
+    lines = ([f"Level: {player['level']} | Power: {player['power']}", f"HP: {player['hp']} / {player['max_hp']}", f"MP: {player['mp']} / {player['max_mp']}", f"Strength STR: {player['STR']}", f"Agility AGI: {player['AGI']}", f"Vitality VIT: {player['VIT']}", f"Intelligence INT: {player['INT']} | Sense SEN: {player['SEN']}"] if lang == "en" else [f"سطح: {player['level']}  |  قدرت: {player['power']}", f"HP: {player['hp']} / {player['max_hp']}", f"MP: {player['mp']} / {player['max_mp']}", f"قدرت بدنی STR: {player['STR']}", f"چابکی AGI: {player['AGI']}", f"استقامت VIT: {player['VIT']}", f"هوش INT: {player['INT']}  |  حس SEN: {player['SEN']}"])
+    await update.effective_message.reply_photo(
+        photo=render_system_card("Hunter Status" if lang == "en" else "وضعیت شکارچی", "PLAYER STATUS • ATTRIBUTES", lines, accent=(100,170,255)),
+        caption="📊 Hunter Status" if lang == "en" else "📊 کارت وضعیت و ویژگی‌ها",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🇮🇷 فارسی / 🇬🇧 English", callback_data="panel_lang_status_fa")], [InlineKeyboardButton("⬅️ Main Menu", callback_data="menu_home")]])
     )
-
-    if update.callback_query:
-        await update.callback_query.edit_message_text(
-            text,
-            reply_markup=back_keyboard()
-        )
-    else:
-        await update.effective_message.reply_text(
-            text,
-            reply_markup=back_keyboard()
-        )
 
 
 # =========================================================
@@ -346,6 +296,98 @@ async def show_skills(
 
 
 # =========================================================
+# UNIFIED HOLOGRAPHIC PANELS + PER-PANEL LANGUAGE
+# =========================================================
+PANEL_CONTENT = {
+    "battle": {
+        "en": ("Battle", "COMBAT CENTER", ["Choose training or ranked combat.", "Friendly duels are started by replying to a player's message."], [("🏋️ Training", "training"), ("🏆 Ranked Match", "ranked_info")]),
+        "fa": ("مبارزه", "مرکز نبرد", ["تمرین یا مسابقه رتبه‌ای را انتخاب کن.", "دوئل دوستانه با پاسخ‌دادن به پیام بازیکن آغاز می‌شود."], [("🏋️ تمرین", "training"), ("🏆 مسابقه رتبه‌ای", "ranked_info")]),
+    },
+    "dungeon": {
+        "en": ("Dungeon Gates", "GATE CONTROL", ["View active gates and enter an available dungeon.", "Team and solo entry are handled by the gate system."], [("🔄 Refresh Gates", "dungeon_refresh"), ("🚪 Enter / Dungeon", "dungeon_enter_menu")]),
+        "fa": ("دروازه‌های دانجن", "کنترل دروازه", ["دروازه‌های فعال را ببین و وارد دانجن شو.", "ورود انفرادی و تیمی از سیستم دروازه انجام می‌شود."], [("🔄 تازه‌سازی دروازه‌ها", "dungeon_refresh"), ("🚪 ورود به دانجن", "dungeon_enter_menu")]),
+    },
+    "shadows": {
+        "en": ("Shadow Army", "SHADOW COMMAND", ["Manage your summoned shadows.", "Choose a command to control your army."], [("🔄 Refresh Army", "shadows_refresh"), ("⚔️ Attack", "shadow_cmd_attack"), ("🛡 Defend", "shadow_cmd_defend"), ("👣 Follow", "shadow_cmd_follow")]),
+        "fa": ("ارتش سایه‌ها", "فرماندهی سایه", ["سایه‌های احضارشده‌ات را مدیریت کن.", "برای کنترل ارتش یک فرمان انتخاب کن."], [("🔄 تازه‌سازی ارتش", "shadows_refresh"), ("⚔️ حمله", "shadow_cmd_attack"), ("🛡 دفاع", "shadow_cmd_defend"), ("👣 دنبال‌کردن", "shadow_cmd_follow")]),
+    },
+    "awakening": {
+        "en": ("Awakening", "AWAKENING SYSTEM", ["Discover your hunter class and awakening progress."], [("✨ Open Awakening", "awakening")]),
+        "fa": ("بیداری", "سیستم بیداری", ["کلاس شکارچی و پیشرفت بیداری خودت را مشاهده کن."], [("✨ ورود به بیداری", "awakening")]),
+    },
+    "upgrade": {
+        "en": ("Attribute Upgrade", "STATUS DEVELOPMENT", ["Spend available points to improve your hunter attributes."], [("📈 Open Attributes", "stats_menu")]),
+        "fa": ("ارتقای ویژگی‌ها", "توسعه وضعیت", ["امتیازهای آزاد را برای تقویت ویژگی‌های شکارچی خرج کن."], [("📈 ارتقای ویژگی‌ها", "stats_menu")]),
+    },
+    "daily": {
+        "en": ("Daily Quests", "DAILY MISSIONS", ["Review missions, progress and claimable rewards."], [("📜 Open Quests", "daily_open")]),
+        "fa": ("مأموریت‌های روزانه", "ماموریت روزانه", ["مأموریت‌ها، میزان پیشرفت و جایزه‌های آماده دریافت را ببین."], [("📜 نمایش مأموریت‌ها", "daily_open")]),
+    },
+    "protection": {
+        "en": ("Rank Protection", "RANK DEFENSE", ["Review your protection status and available options."], [("🛡 Open Protection", "protection_menu")]),
+        "fa": ("محافظت رتبه", "دفاع از رتبه", ["وضعیت محافظت رتبه و گزینه‌های موجود را بررسی کن."], [("🛡 نمایش محافظت رتبه", "protection_menu")]),
+    },
+    "life": {
+        "en": ("Hunter Life", "FIELD ACTIVITIES", ["Hunt monsters, explore zones, handle events, craft items, earn achievements and trade."], [("⚔️ Monster Hunt", "life_hunt"), ("🧭 Exploration", "life_explore"), ("🎲 Random Event", "life_event"), ("🛠 Craft", "life_craft"), ("🏅 Achievements", "life_achievements"), ("🏪 Player Market", "life_market")]),
+        "fa": ("زندگی شکارچی", "فعالیت‌های میدانی", ["هیولا شکار کن، مناطق را بگرد، رویدادها را انجام بده، آیتم بساز، دستاورد بگیر و معامله کن."], [("⚔️ شکار هیولا", "life_hunt"), ("🧭 اکتشاف", "life_explore"), ("🎲 رویداد تصادفی", "life_event"), ("🛠 ساخت آیتم", "life_craft"), ("🏅 دستاوردها", "life_achievements"), ("🏪 بازار بازیکنان", "life_market")]),
+    },
+    "skills": {
+        "en": ("Hunter Skills", "SKILL ARCHIVE", ["Review the skills unlocked for your current class."], []),
+        "fa": ("مهارت‌های شکارچی", "آرشیو مهارت‌ها", ["مهارت‌های آزادشده برای کلاس فعلی خودت را ببین."], []),
+    },
+    "profile": {
+        "en": ("Hunter Profile", "PLAYER RECORD", ["Your hunter identity and progression record."], []),
+        "fa": ("پروفایل شکارچی", "پرونده بازیکن", ["اطلاعات هویتی و پیشرفت شکارچی تو."], []),
+    },
+    "status": {
+        "en": ("Hunter Status", "PLAYER ATTRIBUTES", ["Health, mana, level and combat attributes."], []),
+        "fa": ("وضعیت شکارچی", "ویژگی‌های بازیکن", ["سلامتی، مانا، سطح و ویژگی‌های مبارزه."], []),
+    },
+}
+
+async def send_holo_panel(target_message, context, panel_key, user_id):
+    panel = PANEL_CONTENT[panel_key]
+    lang = context.user_data.setdefault("panel_languages", {}).get(panel_key, "en")
+    title, subtitle, lines, actions = panel[lang]
+    rows = []
+    for i in range(0, len(actions), 2):
+        rows.append([InlineKeyboardButton(label, callback_data=cb) for label, cb in actions[i:i+2]])
+    rows.append([InlineKeyboardButton("🇮🇷 فارسی" if lang == "en" else "🇬🇧 English", callback_data=f"panel_lang_{panel_key}_{'fa' if lang == 'en' else 'en'}")])
+    rows.append([InlineKeyboardButton("⬅️ Main Menu" if lang == "en" else "⬅️ منوی اصلی", callback_data="menu_home")])
+    photo = render_system_card(title, subtitle, lines)
+    await target_message.reply_photo(photo=photo, caption=("SYSTEM PANEL" if lang == "en" else "پنل سیستم"), reply_markup=InlineKeyboardMarkup(rows))
+
+async def panel_language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    if not q.message or q.message.chat.type != "private" or q.from_user.id != q.message.chat.id:
+        await q.answer("این پنل متعلق به صاحب آن است.", show_alert=True); return
+    _, _, key, lang = q.data.split("_", 3)
+    if key not in PANEL_CONTENT or lang not in ("fa", "en"):
+        await q.answer("درخواست نامعتبر است.", show_alert=True); return
+    context.user_data.setdefault("panel_languages", {})[key] = lang
+    await q.answer("زبان پنل تغییر کرد.")
+    if key == "profile":
+        await show_profile(update, context)
+    elif key == "status":
+        await show_status(update, context)
+    else:
+        await send_holo_panel(q.message, context, key, q.from_user.id)
+
+async def panel_action_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q=update.callback_query
+    if not q.message or q.message.chat.type != "private" or q.from_user.id != q.message.chat.id:
+        await q.answer("این پنل متعلق به صاحب آن است.", show_alert=True); return
+    # Actions that are already implemented by their owning modules keep their native handlers.
+    if q.data == "daily_open":
+        await q.answer(); await q.message.reply_text("/daily")
+    elif q.data == "dungeon_enter_menu":
+        await q.answer(); await q.message.reply_text("/gates")
+    elif q.data == "protection_menu":
+        await q.answer(); await q.message.reply_text("/protection")
+    else:
+        await q.answer("این عملیات از پنل مربوطه اجرا می‌شود.")
+
+# =========================================================
 # MENU CALLBACK
 # =========================================================
 
@@ -370,10 +412,18 @@ async def menu_callback(
     action = query.data
 
     if action == "menu_home":
-        await query.edit_message_text(
-            "⚔️ MAIN MENU",
-            reply_markup=main_menu_keyboard()
-        )
+        # Photo cards cannot be converted into text with edit_message_text.
+        if query.message.photo:
+            await query.message.delete()
+            await query.message.chat.send_message(
+                "⚔️ MAIN MENU",
+                reply_markup=main_menu_keyboard()
+            )
+        else:
+            await query.edit_message_text(
+                "⚔️ MAIN MENU",
+                reply_markup=main_menu_keyboard()
+            )
         return
 
     if action == "menu_profile":
@@ -385,35 +435,19 @@ async def menu_callback(
         return
 
     if action == "menu_skills":
-        await show_skills(update, context)
+        await send_holo_panel(query.message, context, "skills", query.from_user.id)
         return
 
     if action == "menu_battle":
-        await query.edit_message_text(
-            "⚔️ BATTLE MENU\n\n"
-            "مسیر مبارزه‌ات را انتخاب کن:",
-            reply_markup=battle_keyboard()
-        )
+        await send_holo_panel(query.message, context, "battle", query.from_user.id)
         return
 
     if action == "menu_dungeon":
-        await query.edit_message_text(
-            "🏰 DUNGEON\n\n"
-            "برای مشاهده دروازه‌های فعال از دستور زیر استفاده کن:\n"
-            "/gates\n\n"
-            "برای ورود به دروازه:\n"
-            "/dungeon",
-            reply_markup=back_keyboard()
-        )
+        await send_holo_panel(query.message, context, "dungeon", query.from_user.id)
         return
 
     if action == "menu_shadows":
-        await query.edit_message_text(
-            "🌑 SHADOW ARMY\n\n"
-            "برای مشاهده ارتش سایه‌ها دستور زیر را بزن:\n"
-            "/shadows",
-            reply_markup=back_keyboard()
-        )
+        await send_holo_panel(query.message, context, "shadows", query.from_user.id)
         return
 
     if action == "menu_inventory":
@@ -425,35 +459,19 @@ async def menu_callback(
         return
 
     if action == "menu_awakening":
-        await query.edit_message_text(
-            "✨ برای مشاهده سیستم بیداری از دستور زیر استفاده کن:\n"
-            "/awakening",
-            reply_markup=back_keyboard()
-        )
+        await send_holo_panel(query.message, context, "awakening", query.from_user.id)
         return
 
     if action == "menu_upgrade":
-        await query.edit_message_text(
-            "📈 برای ارتقای ویژگی‌ها از دستور زیر استفاده کن:\n"
-            "/stats",
-            reply_markup=back_keyboard()
-        )
+        await send_holo_panel(query.message, context, "upgrade", query.from_user.id)
         return
 
     if action == "menu_daily":
-        await query.edit_message_text(
-            "🎯 برای مشاهده مأموریت‌های روزانه:\n"
-            "/daily",
-            reply_markup=back_keyboard()
-        )
+        await send_holo_panel(query.message, context, "daily", query.from_user.id)
         return
 
     if action == "menu_protection":
-        await query.edit_message_text(
-            "🛡 برای مشاهده Rank Protection:\n"
-            "/protection",
-            reply_markup=back_keyboard()
-        )
+        await send_holo_panel(query.message, context, "protection", query.from_user.id)
         return
 
 
@@ -611,6 +629,9 @@ def setup_application(application: Application):
             pattern=r"^ranked_info$"
         )
     )
+
+    application.add_handler(CallbackQueryHandler(panel_language_callback, pattern=r"^panel_lang_(battle|dungeon|shadows|awakening|upgrade|daily|protection|life|skills|profile|status)_(fa|en)$"))
+    application.add_handler(CallbackQueryHandler(panel_action_callback, pattern=r"^(daily_open|dungeon_enter_menu|protection_menu)$"))
 
 
 # =========================================================

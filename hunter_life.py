@@ -39,6 +39,8 @@ def init_hunter_life_db():
         CREATE TABLE IF NOT EXISTS market_listings(id INTEGER PRIMARY KEY AUTOINCREMENT, seller_id INTEGER NOT NULL, item_name TEXT NOT NULL, quantity INTEGER NOT NULL, price INTEGER NOT NULL, created_at INTEGER DEFAULT (strftime('%s','now')));
         CREATE TABLE IF NOT EXISTS life_stats(user_id INTEGER PRIMARY KEY, hunts INTEGER DEFAULT 0, explorations INTEGER DEFAULT 0, crafts INTEGER DEFAULT 0, events INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS life_encounters(user_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, monster_name TEXT NOT NULL, rank TEXT NOT NULL, level INTEGER NOT NULL, hp INTEGER NOT NULL, max_hp INTEGER NOT NULL, attack INTEGER NOT NULL, xp_reward INTEGER NOT NULL, gold_reward INTEGER NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS group_encounters(chat_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, creator_id INTEGER NOT NULL, monster_name TEXT NOT NULL, rank TEXT NOT NULL, level INTEGER NOT NULL, hp INTEGER NOT NULL, max_hp INTEGER NOT NULL, attack INTEGER NOT NULL, xp_reward INTEGER NOT NULL, gold_reward INTEGER NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS group_encounter_members(chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id,user_id));
         CREATE TABLE IF NOT EXISTS life_event_choices(user_id INTEGER PRIMARY KEY, title TEXT NOT NULL, safe_gold INTEGER NOT NULL, risk_gold INTEGER NOT NULL, risk_xp INTEGER NOT NULL, created_at INTEGER NOT NULL);
         """)
 
@@ -78,8 +80,9 @@ def _add_item(con, uid, name, item_type, quantity):
 
 
 async def hunt(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not _private(update):
-        await update.effective_message.reply_text("این بخش فقط در گفتگوی خصوصی قابل استفاده است."); return
+    if update.effective_chat and update.effective_chat.type != "private":
+        await start_group_hunt(update, context)
+        return
     uid=update.effective_user.id
     player=_player(uid)
     if not player:
@@ -107,7 +110,100 @@ async def hunt(update: Update, context: ContextTypes.DEFAULT_TYPE):
         con.execute("INSERT OR REPLACE INTO life_encounters(user_id,message_id,monster_name,rank,level,hp,max_hp,attack,xp_reward,gold_reward,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(uid,msg.message_id,monster,rank,ml,maxhp,maxhp,attack,xp,gold,int(time.time())))
 
 
+async def start_group_hunt(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Start one shared monster encounter in a group. Players act by replying to its card."""
+    chat = update.effective_chat
+    uid = update.effective_user.id
+    player = _player(uid)
+    if not player:
+        await update.effective_message.reply_text("برای ساخت شخصیت، ابتدا در گفتگوی خصوصی ربات /start را اجرا کن.")
+        return
+    with db.connect() as con:
+        existing = con.execute("SELECT * FROM group_encounters WHERE chat_id=?", (chat.id,)).fetchone()
+        if existing:
+            await update.effective_message.reply_text("در این گروه یک شکار فعال وجود دارد؛ برای شرکت به کارت نبرد Reply بزن.")
+            return
+        row = con.execute("SELECT level,power FROM players WHERE user_id=?", (uid,)).fetchone()
+        level = max(1, int(row['level'] or 1)); power = max(1, int(row['power'] or 1))
+        monster, _, _, _, _ = random.choice(MONSTERS)
+        ml = max(1, level + random.randint(-1, 2))
+        rank = 'E' if ml < 6 else 'D' if ml < 11 else 'C' if ml < 21 else 'B' if ml < 36 else 'A' if ml < 56 else 'S'
+        maxhp = 100 + ml * 24 + power // 2
+        attack = 4 + ml * 2 + power // 35
+        xp = 15 + ml * 6; gold = 10 + ml * 3
+    card = ("╔═══════ ⚔️ BATTLE ═══════╗\n"
+            f"       {monster.upper()}\n          RANK {rank}\n"
+            "╠════════════════════════╣\n"
+            f"  HUNTER          MONSTER\n  LV.{level:<8}     LV.{ml}\n"
+            f"  HP {player['hp']}/{player['max_hp']}       ███████░░\n"
+            f"  MONSTER HP {maxhp}/{maxhp}\n"
+            "╠════════════════════════╣\n"
+            "  برای شرکت، به همین پیام Reply کن و نام مهارت یا attack/guard را بفرست.\n"
+            "╚════════════════════════╝")
+    msg = await update.effective_message.reply_text(card)
+    with db.connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        con.execute("INSERT INTO group_encounters(chat_id,message_id,creator_id,monster_name,rank,level,hp,max_hp,attack,xp_reward,gold_reward,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (chat.id,msg.message_id,uid,monster,rank,ml,maxhp,maxhp,attack,xp,gold,int(time.time())))
+        con.execute("INSERT OR IGNORE INTO group_encounter_members(chat_id,user_id,joined_at) VALUES(?,?,?)",(chat.id,uid,int(time.time())))
+
+
+async def group_hunt_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    m = update.effective_message
+    if not m or not m.reply_to_message or not update.effective_chat or update.effective_chat.type == 'private':
+        return False
+    uid = update.effective_user.id; chat_id = update.effective_chat.id
+    move = (m.text or '').strip().lower()
+    with db.connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        enc = con.execute("SELECT * FROM group_encounters WHERE chat_id=? AND message_id=?",(chat_id,m.reply_to_message.message_id)).fetchone()
+        if not enc: return False
+        player = con.execute("SELECT * FROM players WHERE user_id=?",(uid,)).fetchone()
+        if not player:
+            await m.reply_text("برای شرکت، ابتدا در گفتگوی خصوصی ربات /start را اجرا کن."); return True
+        con.execute("INSERT OR IGNORE INTO group_encounter_members(chat_id,user_id,joined_at) VALUES(?,?,?)",(chat_id,uid,int(time.time())))
+        skill = None
+        if move not in ('guard','دفاع','block','attack','basic strike','حمله'):
+            skill = con.execute("SELECT skill_name,damage FROM player_skills WHERE user_id=? AND LOWER(skill_name)=?",(uid,move)).fetchone()
+            if not skill:
+                await m.reply_text("مهارت معتبر نیست؛ attack، guard یا نام دقیق مهارتت را Reply کن."); return True
+        if move in ('guard','دفاع','block'):
+            damage = 0; received = max(1,int(enc['attack']*0.25))
+        else:
+            damage = max(8,int(skill['damage'] if skill else 10)+int(enc['level']*0.7))
+            received = int(enc['attack']*random.uniform(.35,.7))
+        remaining = max(0,int(enc['hp'])-damage)
+        new_hp = max(0,int(player['hp'])-received)
+        con.execute("UPDATE players SET hp=? WHERE user_id=?",(new_hp,uid))
+        if remaining <= 0:
+            members = con.execute("SELECT user_id FROM group_encounter_members WHERE chat_id=?",(chat_id,)).fetchall()
+            con.execute("DELETE FROM group_encounters WHERE chat_id=?",(chat_id,))
+            con.execute("DELETE FROM group_encounter_members WHERE chat_id=?",(chat_id,))
+            for member in members:
+                mid = member['user_id']
+                con.execute("UPDATE players SET gold=gold+?,kills=kills+1 WHERE user_id=?",(enc['gold_reward'],mid))
+                _add_item(con,mid,'Monster Core','material',1)
+                known=con.execute("SELECT id FROM monsters WHERE user_id=? AND monster_name=? LIMIT 1",(mid,enc['monster_name'])).fetchone()
+                if known: con.execute("UPDATE monsters SET quantity=quantity+1 WHERE id=?",(known['id'],))
+                else: con.execute("INSERT INTO monsters(user_id,monster_name,quantity) VALUES(?,?,1)",(mid,enc['monster_name']))
+        else:
+            con.execute("UPDATE group_encounters SET hp=? WHERE chat_id=?",(remaining,chat_id))
+    if remaining <= 0:
+        for member in members: add_xp(member['user_id'],int(enc['xp_reward']))
+        await context.bot.edit_message_text(chat_id=chat_id,message_id=enc['message_id'],text=f"╔══════ ⚔️ BATTLE CLEAR ══════╗\n{enc['monster_name']} شکست خورد!\nپاداش هر شرکت‌کننده: +{enc['xp_reward']} XP | +{enc['gold_reward']} Gold | Monster Core ×1\n╚══════════════════════════╝")
+        await m.reply_text("🏆 شکار گروهی با موفقیت تمام شد!")
+    else:
+        try:
+            await context.bot.edit_message_text(chat_id=chat_id,message_id=enc['message_id'],text=f"⚔️ GROUP BATTLE\n{enc['monster_name']} [{enc['rank']}]\nHP هیولا: {remaining}/{enc['max_hp']}\nآخرین حرکت: {m.from_user.first_name} — {move}\nبرای حرکت بعدی به همین کارت Reply کنید.")
+        except Exception: pass
+        await m.reply_text(f"آسیب: {damage} | آسیب دریافتی: {received} | HP شخصی: {new_hp}/{player['max_hp']}")
+        if new_hp <= 0: await m.reply_text("شکارچی از نبرد خارج شد؛ بقیه اعضا می‌توانند ادامه دهند.")
+    return True
+
+
 async def hunt_reply_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await group_hunt_reply(update, context):
+        return
     m=update.effective_message
     if not m or not m.reply_to_message or not _private(update): return
     uid=update.effective_user.id

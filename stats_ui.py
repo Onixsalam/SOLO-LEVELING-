@@ -81,7 +81,7 @@ def get_stats_text(user_id):
         "📊 HUNTER STATUS\n"
         "━━━━━━━━━━━━━━\n\n"
         f"⭐ Level: {player['level']}\n"
-        f"✨ Stat Points: {player['stat_points']}\n\n"
+        f"✨ امتیاز باقی‌مانده: {player['stat_points']}\n\n"
         f"💪 STR: {player['STR']}\n"
         f"⚡ AGI: {player['AGI']}\n"
         f"🛡 VIT: {player['VIT']}\n"
@@ -142,8 +142,7 @@ async def stats_callback(
         try:
             success, message = upgrade_stat(
                 user_id,
-                stat,
-                1
+                stat
             )
 
         except Exception:

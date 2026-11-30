@@ -86,6 +86,14 @@ def init_progression_db():
                 ADD COLUMN cooldown INTEGER DEFAULT 0
             """)
 
+        # Starter combat skills use a 15-second cooldown for every player,
+        # including players whose skills were unlocked before this update.
+        conn.execute("""
+            UPDATE player_skills
+            SET cooldown = 15
+            WHERE LOWER(skill_name) IN ('basic strike', 'guard')
+        """)
+
         conn.execute("""
             CREATE INDEX IF NOT EXISTS
             idx_player_skills_user
@@ -611,8 +619,8 @@ def unlock_available_skills(user_id):
 
     # Everyone starts with basic combat skills, even before Awakening.
     starter_skills = [
-        {"level": 1, "name": "Basic Strike", "type": "attack", "damage": 12, "mp": 0, "cooldown": 2},
-        {"level": 1, "name": "Guard", "type": "defense", "damage": 0, "mp": 0, "cooldown": 3},
+        {"level": 1, "name": "Basic Strike", "type": "attack", "damage": 12, "mp": 0, "cooldown": 15},
+        {"level": 1, "name": "Guard", "type": "defense", "damage": 0, "mp": 0, "cooldown": 15},
     ]
     skills = list(starter_skills)
 

@@ -92,7 +92,14 @@ def load_db():
     if os.path.exists(DB_FILE):
         try:
             with open(DB_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                db = json.load(f)
+                if not isinstance(db, dict):
+                    raise ValueError("Invalid database format")
+                db.setdefault("tournaments", {})
+                db.setdefault("admins", [MAIN_OWNER_ID])
+                db.setdefault("help_msg", None)
+                db.setdefault("players", {})
+                return db
         except Exception:
             pass
 
@@ -252,6 +259,11 @@ TITLES = [
 
 TRUTH_QUESTIONS = [
     "تا حالا شده از روی خجالت چیزی رو نگی؟",
+    "یه راز بی‌خطر و بامزه درباره خودت بگو که کمتر کسی می‌دونه.",
+    "آخرین باری که از کسی خوشت اومد، چه ویژگی‌ای توجهت رو جلب کرد؟",
+    "تا حالا از کسی خوشت اومده ولی بهش نگفته باشی؟ لازم نیست اسم ببری.",
+    "به نظرت چه چیزی باعث می‌شه به یک نفر اعتماد کنی؟",
+    "اگه قرار باشه به یکی از اعضای گروه یک تعریف واقعی بکنی، چی می‌گی؟",
     "بامزه‌ترین سوتی‌ای که دادی چی بوده؟",
     "اگه می‌تونستی یک روز جای یک شخصیت انیمه باشی، کی رو انتخاب می‌کردی؟",
     "بیشتر از همه توی گروه با کی شوخی می‌کنی؟",
@@ -335,7 +347,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     command_lower = command_text.casefold()
     group = db.setdefault("social_groups", {}).setdefault(chat_str, {"users": {}, "couple_at": 0, "enemy_at": 0})
 
-    if raw_text == "بلو هلپ":
+    if raw_text.strip() == "بلو هلپ":
+        await cmd_help(update, context)
         save_db(db)
         return
 
@@ -346,7 +359,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         title = pdata.get("title")
         if title:
             await update.message.reply_text(
-                f"🏷 لقب فعلی تو: {title}\n🎲 تاس موفق تا لقب بعدی: {pdata.get('title_progress', 0)}/30"
+                f"🏷 لقب فعلی تو: {title}\n🎲 پیشرفت لقب بعدی: {pdata.get('title_progress', 0)}/30 تاس موفق"
             )
         else:
             await update.message.reply_text("هنوز لقبی نگرفتی! اولین تاس مثبتت رو بزن تا لقب اولت رو بگیری 🎲")
@@ -467,6 +480,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # لقب با اولین تاس مثبت و سپس هر ۳۰ تاس موفق؛ موفق یعنی نتیجه نهایی بیشتر از صفر.
         if result > 0 and update.effective_user and not update.effective_user.is_bot:
             pdata = db.setdefault("social_players", {}).setdefault(str(update.effective_user.id), {"success_total": 0, "title_progress": 0})
+            pdata.setdefault("success_total", 0)
+            pdata.setdefault("title_progress", 0)
             pdata["success_total"] = int(pdata.get("success_total", 0)) + 1
             new_title = None
             if not pdata.get("title"):
@@ -783,44 +798,50 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     db = load_db()
+    help_txt = db.get("help_msg")
+    if help_txt:
+        await update.effective_message.reply_text(help_txt)
+        return
 
-    if update.message.text and "بلو هلپ" in update.message.text:
-        help_txt = db.get("help_msg")
-
-        if help_txt:
-            await update.message.reply_text(help_txt)
-            raise ApplicationHandlerStop
-
-        default_help = (
-            "🤖 راهنمای ربات\n\n"
-            "🎲 بخش تاس:\n"
-            "کلمات: کنترل، شوت، پاس، درگ، مچ، دریبل، دفاع، "
-            "سیو، پانچ، قطع، فیک، پرس، بلاک\n"
-            "مثال: شوت +3\n\n"
-            "🎯 بخش دارت:\n"
-            "کلمه: تکل\n\n"
-            "💰 بخش اقتصاد (فقط ادمین):\n"
-            "/setroster [لیست]\n"
-            "/delplayer [اسم]\n"
-            "/hcalc [2v2]\n"
-            "/stats [اسم]\n\n"
-            "🏆 بخش تورمنت:\n"
-            "ساخت تورمنت حذفی 10\n"
-            "ساخت تورمنت لیگی 16\n"
-            "ثبت نام [اسم]\n"
-            "تیم بندی 2 به 2\n"
-            "/done برای بستن ثبت‌نام\n"
-            "/result تیمA 3-2 تیمB\n"
-            "/table برای جدول لیگ\n"
-            "/status برای وضعیت\n"
-            "/delete برای حذف تورنمنت\n\n"
-            "👑 دستورات مالک:\n"
-            "/addadmin [آیدی]\n"
-            "/sethelp [متن]"
-        )
-
-        await update.message.reply_text(default_help)
-        raise ApplicationHandlerStop
+    default_help = (
+        "بلو  راهنما:\n"
+        "🎲 تاس:\n"
+        "بلو شوت +3\n"
+        "بلو پاس\n"
+        "بلو دریبل\n"
+        "بلو دفاع\n"
+        "بلو بلاک\n"
+        "بلو کنترل\n"
+        "بلو درگ\n"
+        "بلو مچ\n"
+        "بلو سیو\n"
+        "بلو پانچ\n"
+        "بلو قطع\n"
+        "بلو فیک\n"
+        "بلو پرس\n\n"
+        "🎯 دارت:\n"
+        "بلو تکل\n\n"
+        "👤 شخصی‌سازی:\n"
+        "بلو اسم آقای ایکس\n\n"
+        "🧠 یاد دادن:\n"
+        "بلو یادبگیر سلام | سلام رفیق\n\n"
+        "🏆 تورنمنت:\n"
+        "بلو ساخت تورنمنت حذفی 10\n"
+        "بلو ساخت تورنمنت لیگی 16\n"
+        "ثبت نام [اسم]\n\n"
+        "👑 مدیریت:\n"
+        "بلو ادمین\n"
+        "بلو بن\n"
+        "بلو آنبن\n"
+        "بلو سکوت\n"
+        "بلو رفع سکوت\n\n"
+        "🎉 سرگرمی:\n"
+        "بلو لقب | بلو تشویق | بلو حقیقت\n"
+        "بلو زوج | بلو دشمن\n"
+        "بلو کی [هر عبارتی]؟\n\n"
+        "اگه چیزی خواستی  فقط بلو رو صدا کن"
+    )
+    await update.effective_message.reply_text(default_help)
 
 
 async def cmd_addadmin(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -837,6 +858,7 @@ async def cmd_addadmin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         new_id = int(context.args[0])
+        db.setdefault("admins", [MAIN_OWNER_ID])
 
         if new_id not in db["admins"]:
             db["admins"].append(new_id)
@@ -1029,6 +1051,8 @@ async def tournament_text_handler(
         return
 
     text = update.message.text.strip()
+    # پشتیبانی از دستورهای تورنمنت با پیشوند «بلو»؛ ثبت‌نام بدون پیشوند هم می‌ماند.
+    text = re.sub(r"^بلو[\s‌]+", "", text, count=1).strip()
     chat_id = update.effective_chat.id
 
     db = load_db()
@@ -1721,14 +1745,6 @@ def main():
             tournament_text_handler
         ),
         group=0
-    )
-
-    app.add_handler(
-        MessageHandler(
-            filters.TEXT & filters.Regex(r"^بلو هلپ$"),
-            cmd_help
-        ),
-        group=1
     )
 
     app.add_handler(

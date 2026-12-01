@@ -5,7 +5,7 @@ import re
 import unicodedata
 from functools import wraps
 
-from telegram import Update, ChatPermissions
+from telegram import Update
 from telegram.ext import (
     ApplicationBuilder, MessageHandler, CommandHandler,
     filters, ContextTypes
@@ -90,15 +90,22 @@ def load_db():
     if os.path.exists(DB_FILE):
         try:
             with open(DB_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                data.setdefault("tournaments", {})
+                data.setdefault("admins", [MAIN_OWNER_ID])
+                data.setdefault("help_msg", None)
+                data.setdefault("players", {})
+                data.setdefault("nicknames", {})
+                data.setdefault("learnings", {})
+                data.setdefault("group_users", {})
+                return data
         except Exception:
             pass
 
     return {
-        "tournaments": {},
-        "admins": [MAIN_OWNER_ID],
-        "help_msg": None,
-        "players": {}
+        "tournaments": {}, "admins": [MAIN_OWNER_ID],
+        "help_msg": None, "players": {}, "nicknames": {},
+        "learnings": {}, "group_users": {}
     }
 
 
@@ -212,131 +219,6 @@ def get_bonus(line):
     return None
 
 
-
-ABILITY_DICE_ALIASES = {
-    "DIRECT SHOT": "شوت",
-    "SHOT": "شوت",
-    "DRIBBLE": "دریبل",
-    "PASS": "پاس",
-    "CONTROL": "کنترل",
-    "DRAG": "درگ",
-    "MATCH UP": "مچ",
-    "DEFENCE": "دفاع",
-    "DEFENSE": "دفاع",
-    "SAVE": "سیو",
-    "PUNCH": "پانچ",
-    "CUT": "قطع",
-    "FAKE": "فیک",
-    "FAKE SHOT": "فیک",
-    "PRESS": "پرس",
-    "PERSS": "پرس",
-    "BLOCK": "بلاک",
-}
-
-
-def ability_dice_word(ability_name):
-    normalized = clean_text(ability_name).strip()
-    if normalized in ABILITY_DICE_ALIASES:
-        return ABILITY_DICE_ALIASES[normalized]
-
-    # برای نام‌هایی مثل "POWER DRIBBLE" یا "LONG SHOT"
-    for key, dice_word in sorted(
-        ABILITY_DICE_ALIASES.items(),
-        key=lambda item: len(item[0]),
-        reverse=True
-    ):
-        if key in normalized.split():
-            return dice_word
-
-    return None
-
-
-def get_character_ability_bonus(player_data, dice_word):
-    abilities = player_data.get("abilities", {})
-    total = 0
-
-    for ability_name, value in abilities.items():
-        if ability_dice_word(ability_name) == dice_word:
-            try:
-                total += int(value)
-            except (TypeError, ValueError):
-                continue
-
-    return total
-
-
-async def cmd_add_ability(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text:
-        return
-
-    db = load_db()
-    user = update.effective_user
-
-    if not user or not is_admin(user.id, db):
-        await update.message.reply_text("فقط مالک یا ادمین می‌تواند ابلیتی ثبت کند.")
-        return
-
-    parts = update.message.text.strip().split()
-    if len(parts) < 5 or parts[0] != "بلو" or parts[1] != "ابلیتی":
-        await update.message.reply_text(
-            "فرمت: بلو ابلیتی [اسم بازیکن] [اسم ابلیتی] [مثبت]\\n"
-            "مثال: بلو ابلیتی Nagi DIRECT SHOT 2"
-        )
-        return
-
-    try:
-        bonus = int(parts[-1].replace("+", ""))
-    except ValueError:
-        await update.message.reply_text("مقدار مثبت باید عدد باشد.")
-        return
-
-    if bonus < 0:
-        await update.message.reply_text("مقدار ابلیتی نمی‌تواند منفی باشد.")
-        return
-
-    body = parts[2:-1]
-    player_name = None
-    ability_parts = None
-
-    # پیدا کردن اسم بازیکن بدون حساسیت به حروف کوچک و بزرگ
-    # چون clean_text متن را به حروف بزرگ تبدیل می‌کند، کلیدهای roster
-    # ممکن است با شکل نوشته‌شده در دستور دقیقاً یکسان نباشند.
-    registered_players = db.get("players", {})
-    normalized_players = {
-        clean_text(name).strip(): name
-        for name in registered_players
-    }
-
-    for size in range(len(body), 0, -1):
-        candidate = " ".join(body[:size])
-        matched_name = normalized_players.get(clean_text(candidate).strip())
-        if matched_name is not None:
-            player_name = matched_name
-            ability_parts = body[size:]
-            break
-
-    if not player_name or not ability_parts:
-        await update.message.reply_text(
-            "بازیکن پیدا نشد یا اسم ابلیتی وارد نشده. "
-            "اول بازیکن را با /setroster ثبت کن."
-        )
-        return
-
-    ability_name = clean_text(" ".join(ability_parts)).strip()
-    player_data = db["players"][player_name]
-    player_data.setdefault("abilities", {})
-    player_data["abilities"][ability_name] = bonus
-
-    save_db(db)
-    dice_word = ability_dice_word(ability_name)
-    linked_text = f"؛ روی دستور «{dice_word}» اعمال می‌شود" if dice_word else (
-        "؛ برای این نام، نوع تاس به‌صورت خودکار تشخیص داده نشد"
-    )
-
-    await update.message.reply_text(
-        f"ابلیتی {ability_name} برای {player_name} با مثبت {bonus} ثبت شد{linked_text}."
-    )
-
 pending_hcalc = {}
 
 
@@ -376,119 +258,125 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
                 return
 
-    parts = text.split()
+    # نگهداری نام کاربری اعضای گروه برای دستورات مدیریتی با @username
+    if update.effective_user and update.effective_chat.type in ("group", "supergroup"):
+        db.setdefault("group_users", {}).setdefault(chat_str, {})[str(update.effective_user.id)] = {
+            "username": update.effective_user.username,
+            "first_name": update.effective_user.first_name or "کاربر"
+        }
+        save_db(db)
 
+    # پاسخ به عبارت‌های آموزش‌داده‌شده
+    learned = db.get("learnings", {})
+    if text in learned:
+        await update.message.reply_text(learned[text])
+        return
+
+    # دستورهای شخصی‌سازی و صدا زدن ربات
+    if text == "بلو":
+        replies = [
+            "جانم {name} 😂", "بله قربان {name}!", "امر بفرما {name}",
+            "چیه باز {name}؟ 😂", "گوشم با توئه {name}",
+            "بگو ببینم {name} چی می‌خوای؟", "در خدمتم {name}",
+            "هااا {name}؟", "جان دلم، بگو {name}", "حاضرَم {name}، چی شده؟"
+        ]
+        uid = str(update.effective_user.id)
+        name = db.get("nicknames", {}).get(uid) or update.effective_user.first_name or "رفیق"
+        await update.message.reply_text(random.choice(replies).format(name=name))
+        return
+
+    if text in ("بلو راهنما", "بلو هلپ"):
+        await cmd_help(update, context)
+        return
+
+    if text == "بلو مدیریت":
+        await update.message.reply_text(
+            "👑 مدیریت گروه\n\n"
+            "بلو ادمین  (با ریپلای یا @username)\n"
+            "بلو بن  (با ریپلای یا @username)\n"
+            "بلو آنبن  (با ریپلای یا @username)\n"
+            "بلو سکوت  (با ریپلای یا @username)\n"
+            "بلو سکوت 10m / 2h / 1d\n"
+            "بلو رفع سکوت  (با ریپلای یا @username)"
+        )
+        return
+
+    if text.startswith("بلو اسم "):
+        nickname = text[len("بلو اسم "):].strip()
+        if nickname:
+            db.setdefault("nicknames", {})[str(update.effective_user.id)] = nickname[:40]
+            save_db(db)
+            await update.message.reply_text(f"باشه {nickname}، از این به بعد همین صدات می‌کنم 😂")
+        return
+
+    if text == "بلو حذف اسم":
+        db.setdefault("nicknames", {}).pop(str(update.effective_user.id), None)
+        save_db(db)
+        await update.message.reply_text("باشه، از این به بعد با اسم تلگرامت صدات می‌کنم.")
+        return
+
+    if text.startswith("بلو یادبگیر "):
+        if not update.effective_user or not is_admin(update.effective_user.id, db):
+            await update.message.reply_text("این دستور فقط دست ادمین‌هاست.")
+            return
+        payload = text[len("بلو یادبگیر "):]
+        if "|" not in payload:
+            await update.message.reply_text("فرمت: بلو یادبگیر عبارت | جواب")
+            return
+        trigger, answer = [x.strip() for x in payload.split("|", 1)]
+        if not trigger or not answer:
+            await update.message.reply_text("عبارت و جواب خالی نباشن.")
+            return
+        db.setdefault("learnings", {})[trigger] = answer
+        save_db(db)
+        await update.message.reply_text("حله، یاد گرفتم 😂")
+        return
+
+    if text.startswith("بلو حذف یادگیری "):
+        if not update.effective_user or not is_admin(update.effective_user.id, db):
+            await update.message.reply_text("این دستور فقط دست ادمین‌هاست.")
+            return
+        trigger = text[len("بلو حذف یادگیری "):].strip()
+        existed = db.setdefault("learnings", {}).pop(trigger, None)
+        save_db(db)
+        await update.message.reply_text("پاکش کردم." if existed else "این عبارت رو یادم نیست.")
+        return
+
+    # تشخیص دستور تاس: بلو شوت +3 یا خودِ کلمه حرکت
+    parts = text.split()
     if not parts:
         return
-
-    character_name = None
+    if parts[0] == "بلو":
+        parts = parts[1:]
+    if not parts:
+        return
     word = parts[0]
     mod = None
-
-    # حالت ابلیتی مستقیم: کاربر فقط نام ابلیتی را می‌فرستد؛
-    # بازیکنی که این ابلیتی را دارد از دیتابیس تشخیص داده می‌شود.
-    ability_text = clean_text(text).strip()
-    ability_matches = []
-
-    for registered_name, player_data in db.get("players", {}).items():
-        for registered_ability, value in player_data.get("abilities", {}).items():
-            if clean_text(registered_ability).strip() == ability_text:
-                try:
-                    bonus_value = int(value)
-                except (TypeError, ValueError):
-                    continue
-
-                mapped_word = ability_dice_word(registered_ability)
-                if mapped_word:
-                    ability_matches.append(
-                        (registered_name, mapped_word, bonus_value)
-                    )
-
-    if len(ability_matches) == 1:
-        character_name, word, detected_bonus = ability_matches[0]
-        # مقدار ابلیتی از دیتابیس خوانده می‌شود؛ مود دستی لازم نیست.
-        mod = None
-    elif len(ability_matches) > 1:
-        await update.message.reply_text(
-            "این ابلیتی برای چند بازیکن ثبت شده؛ برای مشخص‌شدن بازیکن، "
-            "اسم کاراکتر را هم قبل از ابلیتی بنویس."
-        )
-        return
-
-    # حالت قدیمی: «شوت» یا «شوت 2»
-    if word not in DICE_WORDS and character_name is None:
-        # حالت کاراکتری: «Nagi شوت»؛ نام باید در فهرست بازیکنان باشد.
-        for size in range(len(parts) - 1, 0, -1):
-            candidate = " ".join(parts[:size])
-            candidate_word = parts[size] if size < len(parts) else None
-            if candidate in db.get("players", {}) and candidate_word in DICE_WORDS:
-                character_name = candidate
-                word = candidate_word
-                if size + 1 < len(parts):
-                    try:
-                        mod = int(parts[size + 1].replace("+", ""))
-                    except ValueError:
-                        return
-                    if size + 2 < len(parts):
-                        return
-                break
-
-    if character_name is None:
-        if len(parts) > 1:
-            try:
-                mod = int(parts[1].replace("+", ""))
-                if len(parts) > 2:
-                    return
-            except ValueError:
-                return
-
+    if len(parts) > 1:
+        if len(parts) != 2 or not re.fullmatch(r"[+-]?\d+", parts[1]):
+            return
+        mod = int(parts[1])
     if word in DICE_WORDS:
-        msg1 = await context.bot.send_dice(
-            chat_id=chat_id,
-            emoji="🎲"
-        )
-
+        msg1 = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
         d1 = msg1.dice.value
-
-        msg2 = await context.bot.send_dice(
-            chat_id=chat_id,
-            emoji="🎲"
-        )
-
+        msg2 = await context.bot.send_dice(chat_id=chat_id, emoji="🎲")
         d2 = msg2.dice.value
-
         base = d2 - d1
-        ability_bonus = 0
-        if character_name:
-            ability_bonus = get_character_ability_bonus(
-                db["players"][character_name], word
-            )
-
-        total_mod = (mod if mod is not None else 0) + ability_bonus
-        result = base + total_mod
-
+        result = base + (mod if mod is not None else 0)
         reply = f"تاس اول: {d1}\nتاس دوم: {d2}\n"
         if mod is not None:
-            reply += f"مود دستی: {mod:+d}\n"
-        if ability_bonus:
-            reply += f"ابلیتی {character_name}: {ability_bonus:+d}\n"
-        reply += f"نتیجه: {result:+d}"
-
+            reply += f"مود: {mod:+d}\n"
+        reply += f"نتیجه: {result:+d}\n"
+        positive = ["داااش ترکوندی 😂", "عجب خفنی مادر!", "به‌به، چه کردی لعنتی!", "دمت گرم، ناموساً!", "چه تاسی زدی پدرسگ 😂", "امروز شانس باهاته!", "ایول، حال کردیما!", "حریفو به خاک سیاه نشوندی!", "عجب شانسی داری تو!", "بترکون همین‌جوری!"]
+        negative = ["خاک تو سرت با این شانست 😂", "داااش چه گندی زدی!", "تاس هم از دستت خسته شد!", "بدبخت امروز روز تو نیست 😂", "این یکی رو خراب کردی!", "شانس نداری که نداری!", "آبرومونو بردی 😂", "این دیگه چه کوفتی بود؟", "برو یه دور دیگه امتحان کن!", "رسماً گند زدی بهش 😂"]
+        reply += random.choice(positive if result > 0 else negative)
         await update.message.reply_text(reply)
         return
-
     if word == DART_WORD:
         if len(parts) > 1:
             return
-
-        msg = await context.bot.send_dice(
-            chat_id=chat_id,
-            emoji="🎯"
-        )
-
-        val = msg.dice.value
-
-        await update.message.reply_text(f"دارت: {val}")
+        msg = await context.bot.send_dice(chat_id=chat_id, emoji="🎯")
+        await update.message.reply_text(f"دارت: {msg.dice.value}")
         return
 
 
@@ -774,71 +662,46 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    db = load_db()
-
-    if update.message.text and "بلو هلپ" in update.message.text:
-        help_txt = db.get("help_msg")
-
-        if help_txt:
-            await update.message.reply_text(help_txt)
-            return
-
-        default_help = (
-            "🤖 راهنمای ربات\n\n"
-            "🎲 بخش تاس:\n"
-            "کلمات: کنترل، شوت، پاس، درگ، مچ، دریبل، دفاع، "
-            "سیو، پانچ، قطع، فیک، پرس، بلاک\n"
-            "مثال: شوت +3\n\n"
-            "🎯 بخش دارت:\n"
-            "کلمه: تکل\n\n"
-            "💰 بخش اقتصاد (فقط ادمین):\n"
-            "/setroster [لیست]\n"
-            "/delplayer [اسم]\n"
-            "/hcalc [2v2]\n"
-            "/stats [اسم]\n\n"
-            "🏆 بخش تورمنت:\n"
-            "ساخت تورمنت حذفی 10\n"
-            "ساخت تورمنت لیگی 16\n"
-            "ثبت نام [اسم]\n"
-            "تیم بندی 2 به 2\n"
-            "/done برای بستن ثبت‌نام\n"
-            "/result تیمA 3-2 تیمB\n"
-            "/table برای جدول لیگ\n"
-            "/status برای وضعیت\n"
-            "/delete برای حذف تورنمنت\n\n"
-            "👑 دستورات مالک:\n"
-            "/addadmin [آیدی]\n"
-            "/sethelp [متن]"
-        )
-
-        await update.message.reply_text(default_help)
+    help_txt = (
+        "بلو راهنما:\n"
+        "🎲 تاس:\n"
+        "بلو شوت +3\nبلو پاس\nبلو دریبل\nبلو دفاع\nبلو بلاک\nبلو کنترل\nبلو درگ\nبلو مچ\nبلو سیو\nبلو پانچ\nبلو قطع\nبلو فیک\nبلو پرس\n\n"
+        "🎯 دارت:\nبلو تکل\n\n"
+        "👤 شخصی‌سازی:\nبلو اسم آقای ایکس\nبلو حذف اسم\n\n"
+        "🧠 یاد دادن:\nبلو یادبگیر سلام | سلام رفیق\n\n"
+        "🏆 تورنمنت:\nبلو ساخت تورنمنت حذفی 10\nبلو ساخت تورنمنت لیگی 16\nثبت نام [اسم]\n\n"
+        "👑 مدیریت:\nبلو ادمین\nبلو بن\nبلو آنبن\nبلو سکوت\nبلو رفع سکوت\n\n"
+        "اگه چیزی خواستی فقط بلو رو صدا کن"
+    )
+    await update.message.reply_text(help_txt)
 
 
 async def cmd_addadmin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     db = load_db()
-
-    if not update.effective_user:
+    if not update.effective_user or update.effective_user.id != MAIN_OWNER_ID:
+        await update.message.reply_text("فقط مالک ربات می‌تونه ادمین اضافه کنه.")
         return
-
-    if update.effective_user.id != MAIN_OWNER_ID:
+    target_id = None
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        target_id = update.message.reply_to_message.from_user.id
+    elif context.args:
+        arg = context.args[0]
+        if arg.isdigit():
+            target_id = int(arg)
+        elif arg.startswith("@"):
+            for users in db.get("group_users", {}).values():
+                for uid, info in users.items():
+                    if (info.get("username") or "").casefold() == arg[1:].casefold():
+                        target_id = int(uid)
+                        break
+    if not target_id:
+        await update.message.reply_text("برای ادمین کردن، روی پیام طرف ریپلای کن یا آیدی عددی بده. یوزرنیم فقط اگر قبلاً در گروه دیده شده باشه پیدا می‌شه.")
         return
-
-    if not context.args:
-        return
-
-    try:
-        new_id = int(context.args[0])
-
-        if new_id not in db["admins"]:
-            db["admins"].append(new_id)
-            save_db(db)
-
-            await update.message.reply_text(
-                f"✅ ادمین {new_id} اضافه شد."
-            )
-
-    except (ValueError, KeyError):
-        return
+    db.setdefault("admins", [MAIN_OWNER_ID])
+    if target_id not in db["admins"]:
+        db["admins"].append(target_id)
+        save_db(db)
+    await update.message.reply_text(f"✅ {target_id} ادمین ربات شد.")
 
 
 async def cmd_sethelp(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1032,6 +895,8 @@ async def tournament_text_handler(
     )
 
     normalized = text.translate(translation)
+    if normalized.startswith("بلو "):
+        normalized = normalized[4:].strip()
 
     # -------------------------
     # ساخت تورنمنت
@@ -1678,137 +1543,100 @@ async def t_delete(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 # =========================
+# مدیریت گروه با دستورهای فارسی
+# =========================
+
+async def group_management_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text or not update.effective_chat:
+        return
+    text = update.message.text.strip()
+    if not text.startswith("بلو "):
+        return
+    db = load_db()
+    if not update.effective_user or not is_admin(update.effective_user.id, db):
+        return
+    chat = update.effective_chat
+    if chat.type not in ("group", "supergroup"):
+        await update.message.reply_text("این دستورها فقط داخل گروه کار می‌کنن.")
+        return
+    words = text.split()
+    action = words[1] if len(words) > 1 else ""
+    if action not in ("ادمین", "بن", "آنْبن", "آنبن", "سکوت", "رفع"):
+        return
+    target = None
+    duration = None
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        target = update.message.reply_to_message.from_user
+    else:
+        username_token = words[3] if action == "رفع" and len(words) >= 4 and words[2] == "سکوت" else (words[2] if len(words) >= 3 else "")
+        if username_token.startswith("@"):
+            username = username_token[1:].casefold()
+            for uid, info in db.get("group_users", {}).get(str(chat.id), {}).items():
+                if (info.get("username") or "").casefold() == username:
+                    try:
+                        target_member = await context.bot.get_chat_member(chat.id, int(uid))
+                        target = target_member.user
+                    except Exception:
+                        target = None
+                    break
+            if not target:
+                await update.message.reply_text("این یوزرنیم رو توی این گروه پیدا نکردم؛ طرف باید قبلاً یه پیام داده باشه.")
+                return
+        else:
+            await update.message.reply_text("روی پیام طرف ریپلای کن یا @username رو بنویس.")
+            return
+    if target.id == context.bot.id or target.id == MAIN_OWNER_ID:
+        await update.message.reply_text("با این کاربر نمی‌تونی این کارو بکنی.")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        if member.status in ("creator", "administrator"):
+            await update.message.reply_text("نمی‌تونی روی ادمین یا مالک گروه این کارو انجام بدی.")
+            return
+        if action == "ادمین":
+            db.setdefault("admins", [MAIN_OWNER_ID])
+            if target.id not in db["admins"]:
+                db["admins"].append(target.id)
+                save_db(db)
+            await update.message.reply_text(f"{target.first_name} ادمین ربات شد.")
+            return
+        if action == "بن":
+            await context.bot.ban_chat_member(chat.id, target.id)
+            await update.message.reply_text(f"{target.first_name} بن شد.")
+            return
+        if action in ("آنْبن", "آنبن"):
+            await context.bot.unban_chat_member(chat.id, target.id, only_if_banned=True)
+            await update.message.reply_text(f"{target.first_name} آنبن شد.")
+            return
+        if action == "سکوت":
+            if len(words) >= 3 and words[2].startswith("@"):
+                duration = words[3] if len(words) > 3 else None
+            else:
+                duration = words[2] if len(words) > 2 else None
+            until = None
+            if duration:
+                m = re.fullmatch(r"(\d+)(m|h|d)", duration)
+                if not m:
+                    await update.message.reply_text("زمان رو مثل 10m یا 2h یا 1d بنویس.")
+                    return
+                from datetime import datetime, timedelta, timezone
+                amount = int(m.group(1)); unit = m.group(2)
+                delta = timedelta(minutes=amount) if unit == "m" else timedelta(hours=amount) if unit == "h" else timedelta(days=amount)
+                until = datetime.now(timezone.utc) + delta
+            await context.bot.restrict_chat_member(chat.id, target.id, permissions=__import__('telegram').ChatPermissions(can_send_messages=False), until_date=until)
+            await update.message.reply_text(f"{target.first_name} ساکت شد.")
+            return
+        if action == "رفع" and len(words) > 2 and words[2] == "سکوت":
+            await context.bot.restrict_chat_member(chat.id, target.id, permissions=__import__('telegram').ChatPermissions(can_send_messages=True, can_send_audios=True, can_send_documents=True, can_send_photos=True, can_send_videos=True, can_send_video_notes=True, can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True, can_add_web_page_previews=True))
+            await update.message.reply_text(f"سکوت {target.first_name} برداشته شد.")
+            return
+    except Exception as e:
+        await update.message.reply_text("انجام نشد؛ ربات باید ادمین گروه باشه و دسترسی بن و محدود کردن اعضا رو داشته باشه.")
+
+
+# =========================
 # اجرای ربات
 # =========================
-
-
-# =========================
-# مدیریت گروه با دستورهای بلو
-# =========================
-
-def parse_mute_duration(value):
-    match = re.fullmatch(r"(\d+)(m|h|d)", value.lower())
-    if not match:
-        return None
-
-    amount = int(match.group(1))
-    unit = match.group(2)
-    if amount <= 0:
-        return None
-
-    seconds = amount * {"m": 60, "h": 3600, "d": 86400}[unit]
-    return seconds
-
-
-def full_chat_permissions():
-    return ChatPermissions(
-        can_send_messages=True,
-        can_send_audios=True,
-        can_send_documents=True,
-        can_send_photos=True,
-        can_send_videos=True,
-        can_send_video_notes=True,
-        can_send_voice_notes=True,
-        can_send_polls=True,
-        can_send_other_messages=True,
-        can_add_web_page_previews=True,
-        can_invite_users=True
-    )
-
-
-async def group_management_handler(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-    message = update.message
-    if not message or not message.text:
-        return
-
-    text = message.text.strip()
-    match = re.fullmatch(r"بلو\s+(بن|آنبن|سکوت(?:\s+\d+[mMhHdD])?|رفع\s+سکوت)", text)
-    if not match:
-        return
-
-    db = load_db()
-    actor = update.effective_user
-
-    if not actor or not is_admin(actor.id, db):
-        await message.reply_text("فقط مالک یا ادمین مجاز می‌تواند از این دستور استفاده کند.")
-        return
-
-    if message.chat.type not in ("group", "supergroup"):
-        await message.reply_text("این دستور فقط داخل گروه قابل استفاده است.")
-        return
-
-    if not message.reply_to_message or not message.reply_to_message.from_user:
-        await message.reply_text("برای استفاده از این دستور باید روی پیام کاربر ریپلای کنی.")
-        return
-
-    target = message.reply_to_message.from_user
-
-    if target.is_bot or target.id == actor.id:
-        await message.reply_text("این کاربر قابل مدیریت نیست.")
-        return
-
-    try:
-        member = await context.bot.get_chat_member(message.chat_id, target.id)
-        if member.status in ("administrator", "creator"):
-            await message.reply_text("نمی‌توان روی مالک یا ادمین گروه این محدودیت را اعمال کرد.")
-            return
-
-        action = match.group(1)
-
-        if action == "بن":
-            await context.bot.ban_chat_member(
-                chat_id=message.chat_id,
-                user_id=target.id
-            )
-            await message.reply_text(f"{target.full_name} بن شد.")
-
-        elif action == "آنبن":
-            await context.bot.unban_chat_member(
-                chat_id=message.chat_id,
-                user_id=target.id,
-                only_if_banned=True
-            )
-            await message.reply_text(f"بن {target.full_name} برداشته شد.")
-
-        elif action.startswith("سکوت"):
-            duration_match = re.search(r"\s+(\d+[mMhHdD])$", action)
-            until_date = None
-
-            if duration_match:
-                seconds = parse_mute_duration(duration_match.group(1))
-                if seconds is None:
-                    await message.reply_text("زمان نامعتبر است. نمونه: 10m یا 2h یا 1d")
-                    return
-                from datetime import datetime, timezone, timedelta
-                until_date = datetime.now(timezone.utc) + timedelta(seconds=seconds)
-
-            await context.bot.restrict_chat_member(
-                chat_id=message.chat_id,
-                user_id=target.id,
-                permissions=ChatPermissions(can_send_messages=False),
-                until_date=until_date
-            )
-            duration_label = "نامحدود" if until_date is None else duration_match.group(1)
-            await message.reply_text(f"{target.full_name} به مدت {duration_label} سکوت شد.")
-
-        elif action == "رفع سکوت":
-            await context.bot.restrict_chat_member(
-                chat_id=message.chat_id,
-                user_id=target.id,
-                permissions=full_chat_permissions()
-            )
-            await message.reply_text(f"سکوت {target.full_name} برداشته شد.")
-
-    except Exception as exc:
-        # پیام خطای قابل فهم؛ جزئیات فنی در لاگ سرور باقی می‌ماند.
-        print(f"Group management error: {exc}")
-        await message.reply_text(
-            "عملیات انجام نشد. بررسی کن ربات ادمین گروه باشد و دسترسی بن و محدودکردن اعضا را داشته باشد."
-        )
-
 
 def main():
     if not BOT_TOKEN:
@@ -1826,22 +1654,6 @@ def main():
     app.add_handler(CommandHandler("hcalc", cmd_hcalc))
     app.add_handler(CommandHandler("stats", cmd_stats))
 
-    app.add_handler(
-        MessageHandler(
-            filters.TEXT & filters.Regex(r"^بلو ابلیتی(?:\s|$)"),
-            cmd_add_ability
-        ),
-        group=0
-    )
-
-    app.add_handler(
-        MessageHandler(
-            filters.TEXT & filters.Regex(r"^بلو\s+(?:بن|آنبن|سکوت(?:\s+\d+[mMhHdD])?|رفع\s+سکوت)$"),
-            group_management_handler
-        ),
-        group=0
-    )
-
     # دستورات قدیمی ساخت تورنمنت هم برای سازگاری حفظ شده‌اند.
     app.add_handler(CommandHandler("newtournament", t_new))
     app.add_handler(CommandHandler("done", t_done))
@@ -1849,6 +1661,8 @@ def main():
     app.add_handler(CommandHandler("table", t_table))
     app.add_handler(CommandHandler("status", t_status))
     app.add_handler(CommandHandler("delete", t_delete))
+
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, group_management_handler), group=-1)
 
     # دستورات فارسی تورنمنت
     app.add_handler(
@@ -1861,7 +1675,7 @@ def main():
 
     app.add_handler(
         MessageHandler(
-            filters.TEXT & filters.Regex(r"^بلو هلپ$"),
+            filters.TEXT & filters.Regex(r"^بلو( راهنما| هلپ)?$"),
             cmd_help
         ),
         group=1
